@@ -25,6 +25,7 @@ export const Clients: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [cnpjLoading, setCnpjLoading] = useState(false);
   const [editingClient, setEditingClient] = useState<ContactLead | null>(null);
+  const [convertingProspect, setConvertingProspect] = useState<Prospect | null>(null);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [myCompanies, setMyCompanies] = useState<Company[]>([]);
   const [financialSettings, setFinancialSettings] = useState<FinancialSettings | null>(null);
@@ -44,6 +45,7 @@ export const Clients: React.FC = () => {
     complement: '',
     financialContact: '',
     solution: '',
+    contractedServices: [] as string[],
     message: ''
   });
 
@@ -203,6 +205,7 @@ export const Clients: React.FC = () => {
 
   const handleConvertProspect = (prospect: Prospect) => {
     setEditingClient(null);
+    setConvertingProspect(prospect);
     setFormData({
       name: prospect.tipoOrgao === 'empresa' ? prospect.contato || prospect.presidente || '' : prospect.presidente || '',
       razaoSocial: prospect.tipoOrgao === 'empresa'
@@ -220,6 +223,7 @@ export const Clients: React.FC = () => {
       complement: '',
       financialContact: '',
       solution: '',
+      contractedServices: [],
       message: `Convertido de Prospecção técnica. ${prospect.tipoOrgao === 'empresa' ? 'Prospecto do tipo empresa.' : ''}`.trim()
     });
     setIsModalOpen(true);
@@ -229,10 +233,12 @@ export const Clients: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     try {
-      const payload = { ...formData, status: 'active', userId: auth.currentUser?.uid };
+      const payload = { ...formData, solution: formData.contractedServices.join(', '), status: 'active', userId: auth.currentUser?.uid };
       let success = false;
       if (editingClient) {
         success = await clientService.update(editingClient.id, payload);
+      } else if (convertingProspect) {
+        success = await clientService.promoteProspect(convertingProspect, payload);
       } else {
         success = await clientService.create(payload);
       }
@@ -257,7 +263,8 @@ export const Clients: React.FC = () => {
           message: ''
         });
         setEditingClient(null);
-        loadContacts();
+        setConvertingProspect(null);
+        await Promise.all([loadContacts(), loadProspects()]);
       }
     } catch (error: any) {
       alert(error?.message || 'Já existe um cadastro com os mesmos dados.');
@@ -625,6 +632,7 @@ export const Clients: React.FC = () => {
         complement: client.complement || '',
         financialContact: client.financialContact || '',
         solution: client.solution,
+        contractedServices: client.solution ? client.solution.split(',').map((item) => item.trim()).filter(Boolean) : [],
         message: client.message
       });
     } else {
@@ -644,6 +652,7 @@ export const Clients: React.FC = () => {
         complement: '',
         financialContact: '',
         solution: '',
+        contractedServices: [],
         message: ''
       });
     }
@@ -1029,7 +1038,7 @@ export const Clients: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
             <div className="p-6 border-b border-slate-100 flex justify-between items-center sticky top-0 bg-white z-10">
-              <h3 className="text-xl font-bold text-slate-800">{editingClient ? 'Editar Cliente' : 'Novo Cliente'}</h3>
+              <h3 className="text-xl font-bold text-slate-800">{editingClient ? 'Editar Cliente' : convertingProspect ? 'Promover prospect para cliente ativo' : 'Novo Cliente'}</h3>
               <button 
                 onClick={() => setIsModalOpen(false)}
                 className="text-slate-400 hover:text-slate-600 transition-colors"
@@ -1120,12 +1129,14 @@ export const Clients: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-2">Solução Contratada</label>
-                <select required className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-blue-500 outline-none transition-all bg-white"
-                  value={formData.solution} onChange={e => setFormData({...formData, solution: e.target.value})}>
-                  <option value="">Selecione a solução</option>
-                  {initialSoftwares.map(s => <option key={s.id} value={s.nome_produto}>{s.nome_produto}</option>)}
-                </select>
+                <label className="block text-sm font-bold text-slate-700 mb-2">Serviços contratados</label>
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {initialSoftwares.map(s => <label key={s.id} className="flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm font-medium"><input type="checkbox" checked={formData.contractedServices.includes(s.nome_produto)} onChange={e => setFormData({...formData, contractedServices: e.target.checked ? [...formData.contractedServices, s.nome_produto] : formData.contractedServices.filter((item: string) => item !== s.nome_produto)})}/>{s.nome_produto}</label>)}
+                  </div>
+                  <div className="flex gap-2"><input type="text" id="manual-contracted-service" placeholder="Adicionar serviço contratado" className="min-w-0 flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm"/><button type="button" onClick={() => {const input=document.getElementById('manual-contracted-service') as HTMLInputElement;const value=input.value.trim();if(value&&!formData.contractedServices.includes(value)){setFormData({...formData,contractedServices:[...formData.contractedServices,value]});input.value='';}}} className="rounded-xl border px-4 py-3 text-sm font-bold">Adicionar serviço</button></div>
+                  {formData.contractedServices.filter((item: string) => !initialSoftwares.some(s => s.nome_produto === item)).map((item: string) => <button key={item} type="button" onClick={() => setFormData({...formData,contractedServices:formData.contractedServices.filter((service: string) => service !== item)})} className="mr-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{item} ×</button>)}
+                </div>
               </div>
 
               <div>
@@ -1154,7 +1165,7 @@ export const Clients: React.FC = () => {
                   className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-xl font-semibold shadow-lg shadow-blue-600/20 transition-all hover:-translate-y-0.5 disabled:opacity-70 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   {saving ? <Loader2 className="animate-spin" size={20} /> : <UserPlus size={20} />}
-                  {editingClient ? 'Salvar Alterações' : 'Cadastrar Cliente'}
+                  {editingClient ? 'Salvar Alterações' : convertingProspect ? 'Promover para cliente ativo' : 'Cadastrar Cliente'}
                 </button>
               </div>
             </form>

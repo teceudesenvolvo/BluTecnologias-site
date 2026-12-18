@@ -29,12 +29,35 @@ const legacy = (clients: any[], companyId: string): FiscalDocument[] => clients.
 
 export class FirebaseFiscalDocumentAdapter implements FiscalDocumentRepository {
   async list(context: FiscalContext) {
-    const [current, clients] = await Promise.all([docs<FiscalDocument>('fiscalDocuments', context.companyId), docs<any>('clients', context.companyId)]);
+    // Notas novas não devem desaparecer porque uma consulta antiga de clientes
+    // falhou (por exemplo, documento legado sem companyId ou permissão parcial).
+    const [currentResult, clientsResult] = await Promise.allSettled([
+      docs<FiscalDocument>('fiscalDocuments', context.companyId),
+      docs<any>('clients', context.companyId),
+    ]);
+    if (currentResult.status === 'rejected' && clientsResult.status === 'rejected') {
+      throw currentResult.reason;
+    }
+    const current = currentResult.status === 'fulfilled' ? currentResult.value : [];
+    const clients = clientsResult.status === 'fulfilled' ? clientsResult.value : [];
     return [...current, ...legacy(clients, context.companyId)].sort((a, b) => b.issueDate.localeCompare(a.issueDate));
   }
   async auxiliary(context: FiscalContext): Promise<FiscalAuxiliary> {
-    const [clients, contracts, collections, projects, centers] = await Promise.all(['clients', 'contracts', 'collections', 'projects', 'costCenters'].map(name => docs<any>(name, context.companyId)));
-    return { clients, contracts, collections, projects, centers };
+    const names = ['clients', 'contracts', 'collections', 'projects', 'costCenters'];
+    const results = await Promise.allSettled(names.map(name => docs<any>(name, context.companyId)));
+    return Object.fromEntries(names.map((name, index) => [name === 'costCenters' ? 'centers' : name, results[index].status === 'fulfilled' ? results[index].value : []])) as FiscalAuxiliary;
+  }
+  async resolveDocumentUrl(url: string) {
+    if (!url) return '';
+    try {
+      const parsed = new URL(url);
+      const encodedPath = parsed.pathname.match(/\/o\/([^/]+)/)?.[1];
+      if (parsed.hostname !== 'firebasestorage.googleapis.com' || !encodedPath) return url;
+      const { getDownloadURL, ref, storage } = await import('firebase/storage');
+      return await getDownloadURL(ref(storage, decodeURIComponent(encodedPath)));
+    } catch {
+      return url;
+    }
   }
   async save(_context: FiscalContext, value: FiscalDocumentInput, id?: string) {
     const result = await httpsCallable(functions, 'mutateFiscalDocument')({ action: id ? 'update' : 'create', id, value, idempotencyKey: crypto.randomUUID() });

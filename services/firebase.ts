@@ -237,9 +237,9 @@ const companyCollection = async <T>(name: string): Promise<T[]> => {
   return snapshot.docs.map(item => ({ id: item.id, ...item.data() } as T));
 };
 
-const createCompanyDocument = async (name: string, value: Record<string, unknown>) => {
+const createCompanyDocument = async (name: string, value: Record<string, unknown>, options: { excludeId?: string } = {}) => {
   const owner = currentOwner();
-  await ensureNoDuplicateRecord(name, value, { companyId: owner.companyId });
+  await ensureNoDuplicateRecord(name, value, { companyId: owner.companyId, excludeId: options.excludeId });
   await addDoc(collection(db, name), withoutUndefined({
     ...value,
     ...owner,
@@ -881,6 +881,30 @@ export const clientService = {
     } catch (error) {
       if (error instanceof DuplicateValidationError) throw error;
       console.error('Erro ao atualizar dados do cliente:', error);
+      return false;
+    }
+  },
+
+  async promoteProspect(prospect: Prospect, data: Partial<ContactLead>): Promise<boolean> {
+    try {
+      const owner = currentOwner();
+      const clientData = {
+        ...data,
+        ...owner,
+        status: 'active',
+        source: 'manual',
+        date: new Date().toISOString(),
+        createdBy: owner.userId,
+        createdAt: new Date().toISOString(),
+      };
+      // Exclui o prospect de origem da validação de duplicidade: este fluxo
+      // migra a mesma organização de etapa, não cria uma segunda empresa.
+      await createCompanyDocument('clients', clientData, { excludeId: prospect.id });
+      await prospectService.delete(prospect.id);
+      return true;
+    } catch (error) {
+      if (error instanceof DuplicateValidationError) throw error;
+      console.error('Erro ao promover prospect para cliente:', error);
       return false;
     }
   },
