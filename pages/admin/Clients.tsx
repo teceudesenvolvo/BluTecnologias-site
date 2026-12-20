@@ -76,6 +76,7 @@ export const Clients: React.FC = () => {
     invoiceFile: '',
     reportFile: '',
     selectedCertificates: [] as string[],
+    extraAttachments: [] as { name: string; dataUrl: string }[],
     emailText: '',
     solutionSelect: '',
     senderCompany: ''
@@ -501,7 +502,8 @@ export const Clients: React.FC = () => {
     const newCobranca: any = {
       id: Date.now().toString(),
       date: new Date().toISOString(),
-      ...billingForm,
+      ...Object.fromEntries(Object.entries(billingForm).filter(([key]) => key !== 'extraAttachments')),
+      extraAttachmentNames: billingForm.extraAttachments.map(file => file.name),
       invoiceFile: finalInvoiceUrl,
       reportFile: finalReportUrl,
       status: 'sent',
@@ -1278,6 +1280,7 @@ export const Clients: React.FC = () => {
                         />
                       </div>
                     </div>
+
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1499,8 +1502,8 @@ export const Clients: React.FC = () => {
                       <select className="px-4 py-2 rounded-lg border border-slate-200 bg-white" value={billingForm.bankAccount} onChange={e => setBillingForm({...billingForm, bankAccount: e.target.value})}>
                         <option value="">Selecione a Conta Bancária</option>
                         {financialSettings?.bankAccounts?.map((acc: any) => (
-                          <option key={acc.id} value={`${acc.bankName} - Ag ${acc.agency} CC ${acc.accountNumber}`}>
-                            {acc.bankName} - Ag {acc.agency} CC {acc.accountNumber}
+                          <option key={acc.id} value={[acc.bankName && `Banco ${acc.bankName}`, acc.agency && `Agência ${acc.agency}`, acc.accountNumber && `Conta ${acc.accountNumber}`].filter(Boolean).join(' · ')}>
+                            {[acc.bankName && `Banco ${acc.bankName}`, acc.agency && `Agência ${acc.agency}`, acc.accountNumber && `Conta ${acc.accountNumber}`].filter(Boolean).join(' · ')}
                           </option>
                         ))}
                       </select>
@@ -1536,6 +1539,15 @@ export const Clients: React.FC = () => {
                         }} className="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"/>
                       </div>
                     </div>
+
+                    <label className="block text-xs font-bold text-slate-500">Anexos extras (PDF ou imagem)
+                      <input type="file" multiple accept=".pdf,image/*" onChange={e => {
+                        const files = Array.from(e.target.files || []);
+                        Promise.all(files.map(file => new Promise<{name:string;dataUrl:string}>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:file.name,dataUrl:String(reader.result)});reader.onerror=reject;reader.readAsDataURL(file)}))).then(extraAttachments=>setBillingForm(prev=>({...prev,extraAttachments:[...prev.extraAttachments,...extraAttachments]})));
+                        e.currentTarget.value = '';
+                      }} className="mt-2 block w-full rounded-xl border border-slate-200 p-3 text-sm font-normal"/>
+                      {billingForm.extraAttachments.length > 0 && <span className="mt-2 block space-y-1">{billingForm.extraAttachments.map((file,index)=><span key={`${file.name}-${index}`} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 font-normal text-slate-700">{file.name}<button type="button" onClick={()=>setBillingForm(prev=>({...prev,extraAttachments:prev.extraAttachments.filter((_,i)=>i!==index)}))} className="ml-3 text-rose-600">Remover</button></span>)}</span>}
+                    </label>
 
                     <div>
                       <label className="block text-sm font-bold text-slate-700 mb-2">Anexar Documentação (Certidões Vigentes)</label>

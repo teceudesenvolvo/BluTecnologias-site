@@ -985,6 +985,33 @@ function parseDataUrl(dataUrl) {
         return null;
     return { mime: match[1], base64: match[2].replace(/\s/g, '') };
 }
+function appendExtraEmailAttachments(extraAttachments, attachments) {
+    if (!Array.isArray(extraAttachments))
+        return [];
+    if (extraAttachments.length > 10)
+        throw new Error('Anexe no máximo 10 arquivos extras por cobrança.');
+    const names = [];
+    let totalBytes = 0;
+    for (const file of extraAttachments) {
+        if (!file || typeof file.dataUrl !== 'string')
+            continue;
+        const parsed = parseDataUrl(file.dataUrl);
+        if (!parsed)
+            continue;
+        const content = Buffer.from(parsed.base64, 'base64');
+        totalBytes += content.length;
+        if (content.length > 8 * 1024 * 1024 || totalBytes > 18 * 1024 * 1024) {
+            throw new Error('Os anexos extras ultrapassam o limite de tamanho do e-mail.');
+        }
+        const filename = String(file.name || 'anexo').replace(/[\\/\r\n\0]/g, '_').slice(0, 140) || 'anexo';
+        attachments.push({ filename, content, contentType: parsed.mime });
+        names.push(filename);
+    }
+    return names;
+}
+function escapeEmailHtml(value) {
+    return String(value || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+}
 // Normalize config values (strip surrounding quotes and trim)
 function normalizeCfgValue(v) {
     if (typeof v !== 'string')
@@ -1110,7 +1137,7 @@ function fetchUrlToBuffer(url) {
  */
 exports.sendBillingEmail = functions.https.onCall(async (data, context) => {
     try {
-        const { clientId, title, value, bankAccount, pixKey, invoiceFile, reportFile, emailText, certificateFiles, selectedCertificates, solutionSelect, userId, senderCompany } = data || {};
+        const { clientId, title, value, bankAccount, pixKey, invoiceFile, reportFile, emailText, certificateFiles, selectedCertificates, extraAttachments, solutionSelect, userId, senderCompany } = data || {};
         console.log('sendBillingEmail called with:', {
             clientId,
             hasInvoice: !!invoiceFile,
@@ -1206,19 +1233,22 @@ exports.sendBillingEmail = functions.https.onCall(async (data, context) => {
                 }
             }
         }
+        appendExtraEmailAttachments(extraAttachments, attachments);
+        const attachmentList = attachments.map((item) => String(item.filename || 'Anexo'));
         const html = `
       <p>Olá, Prezados</p>
-      <p>À ${client.razaoSocial}</p>
+      <p>À ${escapeEmailHtml(client.razaoSocial)}</p>
       <p>Espero que este email os encontre bem. <br/>
-      Estamos entrando em contato para enviar os arquivos em relação à fatura referente à ${solutionSelect || client.solutionSelect || 'serviços contratados'} </p>
+      Estamos entrando em contato para enviar os arquivos em relação à fatura referente à ${escapeEmailHtml(solutionSelect || client.solutionSelect || 'serviços contratados')} </p>
       <ul>
-        <li><strong>Título:</strong> ${title || '-'} </li>
+        <li><strong>Título:</strong> ${escapeEmailHtml(title || '-')} </li>
         <li><strong>Valor:</strong> R$ ${Number(value || 0).toFixed(2)}</li>
-        <li><strong>Conta para pagamento:</strong> ${bankAccount || '-'}</li>
-        ${pixKey ? `<li><strong>Chave PIX:</strong> ${pixKey}</li>` : ''}
+        <li><strong>Conta para pagamento:</strong> ${escapeEmailHtml(bankAccount || 'Não informada')}</li>
+        ${pixKey ? `<li><strong>Chave PIX:</strong> ${escapeEmailHtml(pixKey)}</li>` : ''}
       </ul>
-      <p>${emailText || ''}</p>
-      <p>Atenciosamente, ${senderCompany || 'Blu Tecnologias'}. <br/>
+      <p>${escapeEmailHtml(emailText).replace(/\r?\n/g, '<br />')}</p>
+      ${attachmentList.length ? `<p><strong>Arquivos anexados:</strong></p><ul>${attachmentList.map((name) => `<li>${escapeEmailHtml(name)}</li>`).join('')}</ul>` : ''}
+      <p>Atenciosamente, ${escapeEmailHtml(senderCompany || 'Blu Tecnologias')}. <br/>
       
       <br/>
       <strong>Enviado utilizando o sistema Blu</strong></p>
@@ -1270,7 +1300,7 @@ exports.sendBillingEmailHttp = functions.https.onRequest((req, res) => {
         }
         try {
             const data = req.body || {};
-            const { clientId, to: directTo, title, value, bankAccount, pixKey, invoiceFile, reportFile, emailText, certificateFiles, selectedCertificates, solutionSelect, userId, senderCompany } = data;
+            const { clientId, to: directTo, title, value, bankAccount, pixKey, invoiceFile, reportFile, emailText, certificateFiles, selectedCertificates, extraAttachments, solutionSelect, userId, senderCompany } = data;
             // Allow testing by passing `to` directly in the POST body. If `to` is
             // provided we skip the Firestore lookup. Otherwise `clientId` is required.
             if (!directTo && !clientId)
@@ -1371,19 +1401,22 @@ exports.sendBillingEmailHttp = functions.https.onRequest((req, res) => {
                     }
                 }
             }
+            appendExtraEmailAttachments(extraAttachments, attachments);
+            const attachmentList = attachments.map((item) => String(item.filename || 'Anexo'));
             const html = `
         <p>Olá, Prezados</p>
-        <p>À ${client?.razaoSocial || ''}</p>
+        <p>À ${escapeEmailHtml(client?.razaoSocial || '')}</p>
         <p>Espero que este email os encontre bem. <br/>
-        Estamos entrando em contato para enviar os arquivos em relação à fatura referente à ${solutionSelect || client?.solutionSelect || 'serviços contratados'} </p>
+        Estamos entrando em contato para enviar os arquivos em relação à fatura referente à ${escapeEmailHtml(solutionSelect || client?.solutionSelect || 'serviços contratados')} </p>
         <ul>
-          <li><strong>Título:</strong> ${title || '-'} </li>
+          <li><strong>Título:</strong> ${escapeEmailHtml(title || '-')} </li>
           <li><strong>Valor:</strong> R$ ${Number(value || 0).toFixed(2)}</li>
-          <li><strong>Conta para pagamento:</strong> ${bankAccount || '-'}</li>
-          ${pixKey ? `<li><strong>Chave PIX:</strong> ${pixKey}</li>` : ''}
+          <li><strong>Conta para pagamento:</strong> ${escapeEmailHtml(bankAccount || 'Não informada')}</li>
+          ${pixKey ? `<li><strong>Chave PIX:</strong> ${escapeEmailHtml(pixKey)}</li>` : ''}
         </ul>
-        <p>${emailText || ''}</p>
-        <p>Atenciosamente, ${senderCompany || 'Blu Tecnologias'}. <br/>
+        <p>${escapeEmailHtml(emailText).replace(/\r?\n/g, '<br />')}</p>
+        ${attachmentList.length ? `<p><strong>Arquivos anexados:</strong></p><ul>${attachmentList.map((name) => `<li>${escapeEmailHtml(name)}</li>`).join('')}</ul>` : ''}
+        <p>Atenciosamente, ${escapeEmailHtml(senderCompany || 'Blu Tecnologias')}. <br/>
         
         <br />
         <strong>Enviado utilizando o sistema Blu</strong></p>
